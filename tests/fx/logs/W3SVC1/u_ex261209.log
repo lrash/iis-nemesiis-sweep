@@ -1,0 +1,14 @@
+#Software: Microsoft Internet Information Services 10.0
+#Version: 1.0
+#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) sc-status sc-substatus sc-win32-status time-taken
+2026-12-09 03:10:01 10.0.0.5 GET /default.aspx - 443 - 203.0.113.7 Mozilla/5.0+(Windows+NT+10.0)... 200 0 0 12
+2026-12-09 03:10:02 10.0.0.5 GET /app/search.aspx q=wait...+what 443 - 198.51.100.2 Mozilla/5.0 200 0 0 12
+2026-12-09 03:11:00 10.0.0.5 GET /(X(1))/.../.../Windows/WinSxS/x.aspx a=%E2%80%9C)%0aShared+Sub+New 443 - 203.0.113.66 python-requests/2.32 200 0 0 340
+2026-12-09 03:11:05 10.0.0.5 GET /o_k3j2h1.txt - 443 - 203.0.113.66 python-requests/2.32 200 0 0 3
+2026-12-09 03:12:00 10.0.0.5 GET /(S(abcdefabcdefabcdefabcdef))/cart.aspx - 443 - 198.51.100.9 Mozilla/5.0 200 0 0 20
+2026-12-09 03:13:00 10.0.0.5 GET /(X(1))/default.aspx - 443 - 203.0.113.80 curl/8 404 0 0 2
+2026-12-09 03:14:00 10.0.0.5 GET /WEB~1.CON - 443 - 203.0.113.90 zgrab 404 0 0 2
+2026-12-09 03:14:02 10.0.0.5 GET /big.bin - 443 - 203.0.113.90 zgrab 206 0 0 2
+2026-12-09 03:15:00 10.0.0.5 GET /a/..%2f..%2f%2e%2e/web.config - 443 - 203.0.113.91 x 404 0 0 2
+2026-12-09 03:16:00 10.0.0.5 POST /api/data.ashx id=5 443 - 198.211.104.54 x 200 0 0 2
+2026-12-09 03:17:00 10.0.0.5 GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aspx - 443 - 203.0.113.92 x 404 0 0 2

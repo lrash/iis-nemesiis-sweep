@@ -1,0 +1,6 @@
+tests/out/
+sweep-out/
+fleet-out/
+# ref_docs is private by default: only files listed here are published
+ref_docs/*
+!ref_docs/sources.md

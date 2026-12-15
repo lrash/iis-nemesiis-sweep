@@ -1,0 +1,112 @@
+{
+  "_readme": [
+    "Patch baseline for Invoke-IisSweep.ps1. Edit this file, not the script.",
+    "Windows OOB KBs and builds: secondary write-ups of the Microsoft advisories (see ref_docs/sources.md). Confirm at MSRC.",
+    "dotnetKbs: Microsoft Learn '.NET Framework December 2026 cumulative update' release notes, read 2026-12-15.",
+    "These are the product-specific KBs. Microsoft says the OS-level offering KB (5139776, 5139772, ...) is NOT expected to show as installed, so it is not listed.",
+    "The sweep passes a host if ANY listed .NET KB is installed (only the one matching the installed 4.x version applies).",
+    "A later monthly .NET cumulative update supersedes these: add its KB numbers here when it ships, or the sweep will report HIGH on a patched host."
+  ],
+  "asOf": "2026-12-15",
+  "patchReleaseDate": "2026-12-08",
+  "server": {
+    "9200": {
+      "name": "Windows Server 2012",
+      "noFix": true
+    },
+    "9600": {
+      "name": "Windows Server 2012 R2",
+      "noFix": true
+    },
+    "14393": {
+      "name": "Windows Server 2016",
+      "oobKb": "KB5143581",
+      "fixedUbr": 9784,
+      "dotnetKbs": [ "KB5134786", "KB5137295" ],
+      "dotnetNote": "KB5134786 = 3.5 + 4.6.2-4.7.2; KB5137295 = 4.8"
+    },
+    "17763": {
+      "name": "Windows Server 2019",
+      "oobKb": "KB5143582",
+      "fixedUbr": 9625,
+      "dotnetKbs": [ "KB5137290", "KB5137289" ],
+      "dotnetNote": "KB5137290 = 3.5 + 4.7.2; KB5137289 = 3.5 + 4.8"
+    },
+    "20348": {
+      "name": "Windows Server 2022",
+      "oobKb": "KB5143584",
+      "fixedUbr": 6019,
+      "dotnetKbs": [ "KB5137287", "KB5137284" ],
+      "dotnetNote": "KB5137287 = 3.5 + 4.8; KB5137284 = 3.5 + 4.8.1"
+    },
+    "26100": {
+      "name": "Windows Server 2025",
+      "oobKb": "KB5143580",
+      "hotpatchKb": "KB5143588",
+      "fixedUbr": 34034,
+      "dotnetKbs": [ "KB5137282" ],
+      "dotnetNote": "KB5137282 = 3.5 + 4.8.1"
+    }
+  },
+  "client": {
+    "14393": {
+      "name": "Windows 10 1607",
+      "oobKb": "KB5143581",
+      "fixedUbr": 9784,
+      "dotnetKbs": [ "KB5134786", "KB5137295" ]
+    },
+    "17763": {
+      "name": "Windows 10 1809",
+      "oobKb": "KB5143582",
+      "fixedUbr": 9625,
+      "dotnetKbs": [ "KB5137290", "KB5137289" ]
+    },
+    "19044": {
+      "name": "Windows 10 21H2",
+      "oobKb": "KB5143583",
+      "fixedUbr": 7943,
+      "dotnetKbs": [ "KB5137288", "KB5137285" ]
+    },
+    "19045": {
+      "name": "Windows 10 22H2",
+      "oobKb": "KB5143583",
+      "fixedUbr": 7943,
+      "dotnetKbs": [ "KB5137288", "KB5137285" ]
+    },
+    "26100": {
+      "name": "Windows 11 24H2",
+      "oobKb": "KB5143579",
+      "fixedUbr": 10251,
+      "dotnetKbs": [ "KB5137282" ]
+    },
+    "26200": {
+      "name": "Windows 11 25H2",
+      "oobKb": "KB5143579",
+      "fixedUbr": 10251,
+      "dotnetKbs": [ "KB5137282" ]
+    },
+    "26300": {
+      "name": "Windows 11 26H2",
+      "oobKb": "KB5143579",
+      "fixedUbr": 10251,
+      "dotnetKbs": [ "KB5137299" ]
+    },
+    "28000": {
+      "name": "Windows 11 26H1",
+      "oobKb": "KB5143578",
+      "fixedUbr": 3782,
+      "dotnetKbs": [ "KB5137297", "KB5138063" ]
+    }
+  },
+  "iisExpressFixedVisualStudio": [
+    "15.9.87",
+    "16.11.65",
+    "17.14.47",
+    "18.11.6",
+    "18.13.1"
+  ],
+  "knownBadIPs": [
+    "198.211.104.54"
+  ],
+  "dotnetSource": "https://learn.microsoft.com/en-us/dotnet/framework/release-notes/2026/12-08-december-cumulative-update"
+}
