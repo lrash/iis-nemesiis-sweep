@@ -46,8 +46,8 @@ can be patched with ones that cannot:
 - **Not in the repository on purpose:** everything in `ref_docs/` except `sources.md`
   (private reference material), and run output (`tests/out`, `sweep-out`, `fleet-out`,
   `tracker`, `plan`). A tracker lists an organisation's weak points: never commit one.
-- **Branches:** `main` is current. `feature/action-plan-tracker-edge` is fully merged and can be
-  deleted.
+- **Branches:** `main` is the only branch. The v0.2 feature branch was deleted after the merge;
+  pull request 1 keeps its record.
 
 ## Next steps
 1. Run `Invoke-IisSweep.ps1` elevated on one real Windows Server with IIS, ideally one 2012 R2
