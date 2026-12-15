@@ -1,47 +1,91 @@
 # HANDOFF (2026-12-15)
 
+Read this first when picking the project up cold. `README.md` says what each file does,
+`CLAUDE.md` how to run the tests and what not to break, `RUNBOOK.md` what a team follows.
+
 ## Goal
-Give a team a way to sweep an IIS estate for the December 2026 CVEs (patch state, mitigation
-state, signs of compromise) and a runbook for hardening both patchable servers and ones that
-cannot be patched.
+Give a team a way to work through the December 2026 IIS / ASP.NET CVEs (CVE-2026-142748
+NemesIIS, CVE-2026-105519, CVE-2026-145705 IIS2Bleed) across an estate that mixes servers that
+can be patched with ones that cannot:
+
+1. discover, read-only: patch state, mitigation state, signs of compromise, on hosts and in
+   WAF / load balancer / firewall logs;
+2. turn findings into a prioritized action list that says what needs a reboot;
+3. track remediation over time as the footprint changes;
+4. walk a person through the fixes on one host, safely.
 
 ## Status
-- v0.1 (2026-12-15, public on main): sweep, fleet wrapper, compensating controls, baseline, runbook.
-- v0.2 (2026-12-15, merged to main as `6cc2240` through PR 1; branch `feature/action-plan-tracker-edge` still exists): action plan with restart needs
-  (`Get-IisActionPlan.ps1` + `actions.json`), tracker (`Update-IisTracker.ps1`), guided walkthrough
-  (`Start-IisRemediation.ps1`), edge log sweep (`Invoke-EdgeLogSweep.ps1`), `edge-rules/`,
-  `detections/`, and new sweep checks taken from a review of the private Gemini export (firewall
-  exposure, managed modules, ISAPI filters, WMI subscriptions, task actions, update history).
-- Tested here only on fake evidence with pwsh 7 on Linux: `tests/run-tests.sh`, 59 checks, stable over
-  repeated runs. Covers the sweep, plan, a three-run tracker lifecycle, hand edits to the tracker
-  (semicolon CSV, odd status text, added columns), edge logs in eight formats including hostile
-  lines built to mislead the parser, the Cloudflare pull against a local stand-in server
-  (`tests/tools/mock-cloudflare.py`), and a scripted operator driving the walkthrough.
-- An independent review of the new code found 15 defects (several "reports fixed when it is not"
-  cases in the coverage and tracker logic). All fixed; each one reproducible offline has a test.
-- NOT tested: anything on Windows (registry, patch detection, event logs, firewall cmdlets, WMI,
-  update-history COM, appcmd, WinRM fan-out, Windows PowerShell 3.0-5.1); the Cloudflare API pull
-  against a real account; every rule in `edge-rules/` and `detections/` against a real device or SIEM;
-  the walkthrough with a real person at a real console.
-- Written from memory, never executed: the firewall check (`Get-NetFirewall* -PolicyStore ActiveStore`,
-  port ranges, all-port rules), the update-history COM call, the WMI subscription query. First run on
-  Windows should be read line by line for these three.
+- **Everything is on `main`** (public repo, MIT). v0.1 was the sweep, fleet wrapper, compensating
+  controls, baseline and runbook. v0.2 (merged through PR 1, commit `6cc2240`) added the action
+  plan, tracker, guided walkthrough, edge log sweep with a Cloudflare API pull, `edge-rules/`,
+  `detections/`, and more sweep checks.
+- **Nothing has ever run on Windows, on IIS, against a real Cloudflare account, or against a real
+  edge device or SIEM.** Every result so far comes from fake evidence under pwsh 7 on Linux.
+- Offline suite: `tests/run-tests.sh`, 59 checks, stable over repeated runs. It covers the sweep,
+  the plan, a three-run tracker lifecycle, hand edits to the tracker file, edge logs in eight
+  formats including lines built to mislead the parser, the Cloudflare pull against a local
+  stand-in server, and a scripted operator driving the walkthrough.
+- An independent review of the v0.2 code found 15 defects, several of them "reports fixed when
+  it is not" cases in the coverage and tracker logic. All fixed; each one reproducible offline
+  has a regression test.
+- Written from memory and never executed: the host firewall check
+  (`Get-NetFirewall* -PolicyStore ActiveStore`, port ranges, all-port rules), the Windows Update
+  history COM call, the WMI subscription query. Read their output line by line on the first
+  Windows run.
 
-## Open questions
-1. (Closed 2026-12-15) .NET KBs filled into `baseline.json` from Microsoft's release notes. Still open: Server 2016 with 4.8 plus 3.5 (does it need both KBs?), and adding January's superseding KBs when they ship.
-2. http.sys registry value names for disabling HTTP/2 and HTTP/3 are from general knowledge, not the advisory. Confirm against iis2bleed.com or Microsoft.
-3. Do the request-filtering deny rules actually stop the exploit URL (does IIS filter before ASP.NET rewrites the URL)? Unverified; labelled defence in depth.
-4. Edge log field names for F5, NetScaler and firewalls are from vendor docs, not from real exports. Run `Invoke-EdgeLogSweep.ps1` on one real export per product and check the Format and Disposition columns in edge-hits.csv.
-5. Live-triage evidence collector for runbook part 4 is not built.
-6. Who is the team and what do they run it against? Decides whether WinRM fan-out is usable or the script has to go out through SCCM/Intune/EDR.
+## Where things are
+- **What each script does:** the table in `README.md`.
+- **Facts and how sure we are of each:** `ref_docs/sources.md`. It also records what was taken
+  from, and what was rejected from, an earlier AI-generated session on the same topic.
+- **Per-product edge rules and log formats:** `edge-rules/`. Part (e) of each file lists what
+  was confirmed against vendor documentation and what was not.
+- **Finding-to-action mapping:** `actions.json`. KBs, fixed builds, known-bad addresses:
+  `baseline.json`.
+- **Tests:** `tests/run-tests.sh`, fixtures in `tests/fx` (`edge-tricky` holds the hostile log
+  lines), `tests/tools/mock-cloudflare.py` is the stand-in API. Output goes to `tests/out`.
+- **Not in the repository on purpose:** everything in `ref_docs/` except `sources.md`
+  (private reference material), and run output (`tests/out`, `sweep-out`, `fleet-out`,
+  `tracker`, `plan`). A tracker lists an organisation's weak points: never commit one.
+- **Branches:** `main` is current. `feature/action-plan-tracker-edge` is fully merged and can be
+  deleted.
 
 ## Next steps
-1. Run `Invoke-IisSweep.ps1` elevated on one real Windows Server with IIS (ideally one 2012 R2, one 2019+). Fix whatever the Windows-only paths throw.
-2. Run `Set-IisCompensatingControls.ps1` preview, then `-Apply`, on a test IIS host; confirm appcmd quoting for `...\` and `(S(` rules, then test rollback.
-3. Confirm Windows KBs/builds at MSRC (the Update Guide page would not render for the fetch tool).
-4. Re-read vendor pages (see `ref_docs/sources.md`); update runbook and baseline.
+1. Run `Invoke-IisSweep.ps1` elevated on one real Windows Server with IIS, ideally one 2012 R2
+   and one 2019 or later. Fix whatever the Windows-only paths throw. Until this happens nothing
+   else on the list matters much.
+2. On a test IIS host: `Set-IisCompensatingControls.ps1` preview, then `-Apply`, then rollback.
+   Confirm the appcmd quoting for the `...\` and `(S(` rules. Then drive
+   `Start-IisRemediation.ps1` by hand on the same host.
+3. Run `Invoke-EdgeLogSweep.ps1` on one real log export per edge product in use and check the
+   Format and Disposition columns of `edge-hits.csv`. Try the Cloudflare pull with a read-only
+   Analytics token against one real zone.
+4. Confirm the Windows KBs and builds at MSRC (the Update Guide page would not render for the
+   fetch tool). Add January's superseding KBs to `baseline.json` when they ship (Patch Tuesday
+   is 12 January 2027), or patched hosts will be reported as HIGH.
+5. Re-read the vendor pages listed in `ref_docs/sources.md`; update the runbook and baseline.
+6. Build the live-triage evidence collector for runbook part 4 (network connections, process
+   tree, loaded modules, services; written to a share, not to the suspect host).
+
+## Open questions
+1. Server 2016 with .NET 4.8 plus 3.5: does it need both KB5137295 and KB5134786? The sweep
+   passes on either.
+2. The http.sys registry value names for disabling HTTP/2 and HTTP/3 are from general knowledge,
+   not from the advisory.
+3. Do the request-filtering deny rules stop the exploit URL at all (does IIS filter before
+   ASP.NET rewrites the URL)? Unverified; labelled defence in depth.
+4. Edge log field names for F5, NetScaler and firewalls come from vendor documentation, not from
+   real exports.
+5. Who is the team and what do they run it against? That decides whether WinRM fan-out is
+   usable or the sweep has to go out through SCCM, Intune or EDR.
 
 ## Traps
+`CLAUDE.md` has the full list. The ones that matter most when resuming:
 - A clean sweep is not proof of a clean host. Keep that sentence in every summary.
-- GAP is not OK. Hosts with no process auditing or no logs are unknown.
-- Do not add the "disable cookieless sessions" advice as a control: not vendor-backed (see sources.md).
+- GAP is not OK. A host with no process auditing, no logs, or a non-elevated sweep is unknown.
+- The `Sweep coverage` row decides what the tracker may close. A part that did not run
+  completely must report 0, and evidence of compromise is closed by a person, never by a sweep.
+- Log lines are attacker-influenced. Do not loosen the edge parser's first-value-wins rule or
+  its CEF and `uri=` handling.
+- Do not add "disable cookieless sessions" as a control: not vendor-backed.
+- Facts move daily. Re-check vendor pages before changing `baseline.json` or the runbook.
+- Public repository: ask before every push.

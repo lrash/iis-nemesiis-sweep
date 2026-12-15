@@ -4,3 +4,8 @@ fleet-out/
 # ref_docs is private by default: only files listed here are published
 ref_docs/*
 !ref_docs/sources.md
+# run output: a tracker lists weak points, never commit one
+tracker/
+plan/
+_previous/
+.wrapup-state.json
