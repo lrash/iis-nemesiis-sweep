@@ -7,7 +7,7 @@ cannot be patched.
 
 ## Status
 - v0.1 (2026-12-15, public on main): sweep, fleet wrapper, compensating controls, baseline, runbook.
-- v0.2 (2026-12-15, branch `feature/action-plan-tracker-edge`): action plan with restart needs
+- v0.2 (2026-12-15, merged to main as `6cc2240` through PR 1; branch `feature/action-plan-tracker-edge` still exists): action plan with restart needs
   (`Get-IisActionPlan.ps1` + `actions.json`), tracker (`Update-IisTracker.ps1`), guided walkthrough
   (`Start-IisRemediation.ps1`), edge log sweep (`Invoke-EdgeLogSweep.ps1`), `edge-rules/`,
   `detections/`, and new sweep checks taken from a review of the private Gemini export (firewall
@@ -36,7 +36,6 @@ cannot be patched.
 6. Who is the team and what do they run it against? Decides whether WinRM fan-out is usable or the script has to go out through SCCM/Intune/EDR.
 
 ## Next steps
-0. Decide on the v0.2 branch: review, then merge to main and push (ask first; pushing is never pre-approved).
 1. Run `Invoke-IisSweep.ps1` elevated on one real Windows Server with IIS (ideally one 2012 R2, one 2019+). Fix whatever the Windows-only paths throw.
 2. Run `Set-IisCompensatingControls.ps1` preview, then `-Apply`, on a test IIS host; confirm appcmd quoting for `...\` and `(S(` rules, then test rollback.
 3. Confirm Windows KBs/builds at MSRC (the Update Guide page would not render for the fetch tool).
