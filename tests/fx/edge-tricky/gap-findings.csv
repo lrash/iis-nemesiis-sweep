@@ -1,0 +1,4 @@
+"Host","Section","Check","Severity","Detail","Evidence"
+"WEB09","IOC","Defender detections","GAP","Could not query the log","x"
+"WEB09","IOC","Local accounts created","GAP","Could not query Security","x"
+"WEB09","INVENTORY","Sweep coverage","INFO","","host=0;config=1;files=1;logs=1;events=0"

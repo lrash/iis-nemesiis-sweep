@@ -1,0 +1,1 @@
+{"timestamp":1796789000000,"action":"ALLOW","terminatingRuleId":"Default_Action","httpSourceName":"ALB","httpRequest":{"clientIp":"203.0.113.77","uri":"/x/.../WinSxS/y.aspx","args":"a=%E2%80%9D","httpMethod":"GET","headers":[{"name":"User-Agent","value":"x"},{"name":"host","value":"aws.example.test"}]},"nonTerminatingMatchingRules":[{"ruleId":"nemesiis","action":"COUNT"}]}

@@ -1,0 +1,39 @@
+title: NemesIIS Exploit Request Shapes in Web Server Logs
+id: b1c7e5d2-3f68-4a19-8d0b-5e9a4c6f2b33
+status: experimental
+description: >
+  Request shapes published for CVE-2026-142748: WinSxS traversal, Unicode quotation marks,
+  VB injection text, the (X( cookieless marker. Catches attempts, not success. Untested.
+author: iis-nemesiis-sweep
+date: 2026-12-15
+tags:
+  - attack.initial_access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  stem:
+    cs-uri-stem|contains:
+      - 'winsxs'
+      - '(X('
+      - '%28X%28'
+      - '/.../'
+      - '%E2%80%9C'
+      - '%E2%80%9D'
+      - '%E2%80%98'
+      - '%E2%80%99'
+      - '%E2%80%A8'
+      - '%E2%80%A9'
+  query:
+    cs-uri-query|contains:
+      - 'winsxs'
+      - 'externalsource'
+      - 'Shared+Sub+New'
+      - 'Shared%20Sub%20New'
+      - '%E2%80%9C'
+      - '%E2%80%9D'
+      - '/.../'
+  condition: stem or query
+falsepositives:
+  - Internet-wide scanning (expected on any public server); prioritise hits with a 2xx status
+level: medium

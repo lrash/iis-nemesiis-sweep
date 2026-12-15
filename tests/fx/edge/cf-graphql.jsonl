@@ -1,0 +1,1 @@
+{"action":"managed_challenge","clientIP":"203.0.113.70","clientRequestHTTPHost":"portal.example.test","clientRequestHTTPMethodName":"GET","clientRequestPath":"/a/b","clientRequestQuery":"?x=/.../winsxs/","datetime":"2026-12-10T01:00:00Z","edgeResponseStatus":403,"originResponseStatus":0,"source":"firewallCustom","ruleId":"abc"}

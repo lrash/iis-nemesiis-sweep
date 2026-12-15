@@ -1,0 +1,1 @@
+Dec  9 03:30:00 <local0.info> 192.0.2.20 CEF:0|Citrix|NetScaler|NS13.1|APPFW|APPFW_STARTURL|6|src=203.0.113.73 spt=51000 method=GET request=https://rdweb.example.test/(X(1))/.../.../WinSxS/q.aspx msg=Disallow Illegal URL. cn1=1234 cn2=5678 cs1=pr_legacy cs2=PPE0 cs4=ALERT cs5=2026 act=blocked

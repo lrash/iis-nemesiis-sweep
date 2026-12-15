@@ -1,0 +1,1 @@
+Dec 15 10:11:12 bigip1 warning tmm[12345]: Rule /Common/nemesiis_edge <HTTP_REQUEST>: NEMESIIS rule=NEM-1,NEM-2 action=log client=203.0.113.75 vs=/Common/vs_app1_443 host=app1.example.test method=GET uri=/(X(1))/a/.../b, c/winsxs/x.aspx?x=1

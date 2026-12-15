@@ -27,6 +27,30 @@ ASP.NET Core / .NET 5+ and classic ASP are not affected by NemesIIS. They still 
 - Agree where results go (one share, one folder per run). Sweep output contains internal URLs and client IPs: treat it as sensitive.
 - Open `baseline.json` and confirm the KBs and builds against the Microsoft Security Update Guide. The .NET Framework KBs come from Microsoft's own release notes; the Windows ones from secondary write-ups. When the next monthly .NET update ships it supersedes these: add its KB numbers or patched hosts will show as HIGH.
 
+## The working loop
+
+Every working session is the same four steps. Each tool writes files the next one reads.
+
+| Step | Tool | Changes anything? | You get |
+|---|---|---|---|
+| 1. Discover | `Invoke-IisSweep.ps1` / `Invoke-FleetSweep.ps1` on hosts, `Invoke-EdgeLogSweep.ps1` on WAF, load balancer and firewall logs | No, read-only | Findings per host and per edge |
+| 2. Prioritize | `Get-IisActionPlan.ps1 -FindingsPath <results>` | No | `action-plan.md`: actions in order (P0 now, P1 today, P2 this week, P3 hygiene), each marked reboot / IIS restart / app pool recycle / no restart, plus a per-host restart table for booking windows |
+| 3. Track | `Update-IisTracker.ps1 -FindingsPath <results> -TrackerPath <share>` | Only the tracker files | `tracker.csv` and `tracker.md`: one list of open actions with owner and due date, and a footprint-over-time table |
+| 4. Remediate | `Start-IisRemediation.ps1 -TrackerPath <share>` on the host, with a person | Only what you approve, step by step | Walkthrough: preview, type APPLY, re-sweep, tracker updated |
+
+Then repeat from step 1. The tracker closes what a new sweep no longer finds, reopens what comes back, and shows whether the open count is going down.
+
+How the tracker decides:
+
+- A fix-type item (patch, mitigation, hardening) closes itself when the next sweep no longer finds it, but only if that part of the sweep ran. Skipping logs or events never closes anything.
+- **Evidence of compromise never closes itself.** When a sweep stops seeing it (logs roll over), it moves to "Needs sign-off" and a person records the outcome: `Update-IisTracker.ps1 -Set -ComputerName WEB01 -ActionId IR-WEBSHELL -Status Resolved -Note "rebuilt from backup 3 Dec"`.
+- Evidence you closed by hand stays closed while later sweeps keep finding the same evidence (old log lines stay in the window for weeks). It reopens as soon as the evidence changes. A fix you closed by hand reopens if the sweep still finds the gap.
+- A part of the sweep counts as "ran" only if it ran completely. Not elevated, a skipped section, an unreadable folder or log: nothing that depends on it is closed that run.
+- "Requests are getting through the edge" closes only when a later edge sweep sees exploit-shaped requests and sees all of them blocked. A quiet log proves nothing.
+- "Accepted risk" and "Blocked" are yours; the tracker leaves them alone. Put a review date in DueDate.
+- The tracker file can be edited in a spreadsheet (owner, due date, notes, status, your own extra columns). Looking at the tracker never rewrites it.
+- Keep the tracker folder on one share that every sweep writes to, and limit who can read it: it lists your weak points.
+
 ## Part 1: find everything (do not trust the CMDB)
 
 IIS hides. Sweep anything that might run it, including:
@@ -49,6 +73,22 @@ Run the sweep. It is read-only.
 ```
 
 Read `fleet-summary.csv` top down. It is sorted worst first. Hosts marked `NOT SWEPT` are unknown, not clean.
+
+### Start with the edge logs
+
+The WAF, load balancer and firewall already know which sites are being attacked. Read them first and sweep those origin servers before the rest.
+
+```powershell
+# exported logs: Cloudflare Logpush, F5 Advanced WAF, NetScaler AppFW or web logs, nginx/HAProxy, firewall syslog
+.\Invoke-EdgeLogSweep.ps1 -Path \\logs\f5-dmz\2026-12 -Source f5-dmz
+
+# Cloudflare firewall events straight from the API (read-only token in the environment, never in a script)
+.\Invoke-EdgeLogSweep.ps1 -CloudflareZoneTag <zone id> -Hours 72 -Source cloudflare
+```
+
+Only Cloudflare offers request-level security events through an API we could use read-only. F5 iControl REST and NetScaler NITRO expose configuration and counters, not past requests, so for those export or forward the logs (`edge-rules/` says how) and use `-Path`. For logs with no allowed/blocked field (stock nginx or Apache access logs, IIS ARR), add `-BlockedStatus 403` if your blocking rule answers with a status the origin never returns by itself.
+
+It reports which host names were targeted, whether the edge blocked or passed the requests, and whether any exploit-shaped request was answered with a success status by an origin. Its findings go into the same action plan and tracker (host shows as `edge:<source>`). How to export logs from each product, and the field names the script reads, are in `edge-rules/`.
 
 ### Reading the result
 
@@ -85,7 +125,7 @@ That is Server 2012 / 2012 R2 (no fix exists; the last ESU shipped in October), 
 Work down this list and stop at the first one you can actually do:
 
 1. **Turn it off or remove ASP.NET.** If the server hosts no application anyone needs, stop and disable W3SVC. If its sites are static or ASP.NET Core, remove the ASP.NET (.NET Framework) feature from IIS: that removes the NemesIIS surface completely.
-2. **Take it off the internet.** Firewall to known source addresses, or put it behind VPN or an authenticating reverse proxy. This is the only measure that covers all three CVEs on an unpatched host, and the only one for CVE-2026-105519.
+2. **Take it off the internet.** Firewall to known source addresses, or put it behind VPN or an authenticating reverse proxy. This is the only measure that covers all three CVEs on an unpatched host, and the only one for CVE-2026-105519. The sweep reports when the host's own firewall lets any source reach the web ports; `edge-rules/firewall.md` has the host and network rules. A firewall change needs no restart, but test it from a console session so you cannot lock yourself out.
 3. **Apply the vendor's interim mitigations** (NemesIIS only):
 
    ```powershell
@@ -107,7 +147,7 @@ Work down this list and stop at the first one you can actually do:
    | `-DisableHttp2` | CERT-EU, for IIS2Bleed | HTTP/2 and HTTP/3 off in http.sys | gRPC and anything needing HTTP/2, on every service on the host. Needs a reboot |
 
 4. **CLR 2.0 / 3.5 applications** get no benefit from the path-handling switch. They need option 1 or 2, or moving to a 4.x pool with `httpRuntime targetFramework="4.8"` (which is an application change, test it).
-5. **Mirror the rules at the edge.** Put the same patterns on the WAF or reverse proxy in front (cookieless markers, three-dot segments, `WinSxS`, `%E2%80%9C/9D/98/99/A8/A9`, `%2e%2e`). Every source says WAF rules miss variants. Use them, do not rely on them.
+5. **Mirror the rules at the edge.** Ready-made rules for Cloudflare, F5 BIG-IP, NetScaler, Azure and AWS WAF, nginx, HAProxy and ModSecurity are in `edge-rules/`, with a log-only first step for each. Every source says WAF rules miss variants (double encoding gets past simple string matches). Use them, do not rely on them, and re-run `Invoke-EdgeLogSweep.ps1` afterwards to confirm the requests are now being stopped.
 6. **Shrink the blast radius**, so a hit costs less:
    - App pools as `ApplicationPoolIdentity` or a low-privilege gMSA, never LocalSystem (the sweep flags these). Intruders are using GodPotato and PrintSpoofer to go from the pool identity to SYSTEM.
    - Remove Defender / AV exclusions on `Temporary ASP.NET Files` and web roots.
@@ -116,7 +156,10 @@ Work down this list and stop at the first one you can actually do:
    - Split these hosts into their own network segment, away from domain controllers and file servers.
    - Encrypt `machineKey` and `connectionStrings` sections (`aspnet_regiis -pe`). It stops file-read leaks, not code execution as the pool identity.
 7. **Watch them harder than the rest.** Daily sweep (scheduled task, output to a share), alerts on `w3wp.exe` starting `vbc.exe`, `cmd.exe`, `powershell.exe`, `whoami.exe`, and on new `.aspx/.ashx` files in web roots.
+   Starting-point SIEM rules (Sentinel/Defender KQL and Sigma) are in `detections/`. They are untested: tune before alerting.
 8. Record the exception: owner, compensating controls applied, review date, replacement date.
+
+Optional, lab first: deny `vbc.exe` to application pool identities with AppLocker or WDAC on hosts where the sweep shows no Visual Basic compilation. It targets the compile stage of the chain. We have no evidence it stops every variant, and it breaks any VB.NET application. Do not do the same to `csc.exe`: ASP.NET needs it.
 
 **After applying anything:** `iisreset` (or reboot for HTTP/2), test every application on that host with its owner, re-run the sweep, and confirm the MITIGATION rows turned OK. Roll out one representative host per application first.
 
@@ -130,6 +173,8 @@ Work down this list and stop at the first one you can actually do:
 4. **Scope outward.** What could the pool identity reach: databases in connection strings, service accounts, file shares, other farm nodes sharing the machineKey. Sweep those.
 5. **Rebuild rather than clean** where a CRITICAL indicator is confirmed. Restore content from a backup taken before 8 Dec, patch, then reconnect. Sources report cleaned-but-unpatched servers being re-compromised on reconnection.
 6. Rotate everything in part 5, and follow your organisation's incident and notification process.
+7. If the attacker reached SYSTEM or the app pool identity had cloud access: revoke cloud and managed-identity tokens, and reissue TLS certificates whose private keys were on the host.
+8. Also preserve the `Microsoft-Windows-PowerShell/Operational` log, scheduled task XML (`System32\Tasks`), WMI subscriptions (`root\subscription`), and the IIS module and ISAPI filter lists. The sweep flags unusual ones; attackers use all four to stay after a patch.
 
 ## Part 5: keys and secrets (after patch + reboot, never before)
 
@@ -145,6 +190,8 @@ Rotating before the hole is closed just hands over the new key.
 
   Generate on an admin workstation, move it through your secrets process, not chat or email. Users are signed out and in-flight forms break when it changes: pick a window.
 - **Everything else the app could read:** connection-string passwords, service account passwords, API keys and certificates' private keys in or near web.config, app pool identity credentials.
+- **Applications with no explicit `<machineKey>`** use auto-generated keys kept outside web.config, so editing web.config does not rotate them. Either set a new explicit key, or follow Microsoft's procedure for regenerating auto-generated keys (we have not verified the storage location ourselves).
+- After rotation, watch the Application log for ASP.NET "Viewstate verification failed" events. A burst right after the change is users with old pages; a steady trickle from one address afterwards is someone trying a stolen key.
 - Restart IIS on every node, then re-run the sweep.
 
 ## Part 6: done means
@@ -152,5 +199,7 @@ Rotating before the hole is closed just hands over the new key.
 - Every host in scope has a sweep result (no `NOT SWEPT`, GAP rows explained).
 - Track A: both updates confirmed, rebooted, keys rotated where exposed.
 - Track B: each host is off, isolated, or mitigated with a named owner and a replacement date.
+- The tracker shows no open P0 or P1, every "Needs sign-off" item has a recorded outcome, and every "Accepted risk" has an owner and a review date.
+- Edge logs show exploit-shaped requests being blocked, not passed.
 - Detection for `w3wp.exe` child processes is live fleet-wide.
 - Sweep scheduled to re-run until the worm activity dies down, and `baseline.json` reviewed when Microsoft revises the advisories.

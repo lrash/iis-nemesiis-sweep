@@ -81,12 +81,24 @@ function Add-Finding {
     })))
 }
 
+$script:Failed = @{}; $script:Elevated = $false; $script:EventGap = $false
 function Invoke-Section {
     # One broken check must not stop the rest of the sweep.
     param([string]$Name, [scriptblock]$Body)
     Write-Verbose "Section: $Name"
     try { & $Body }
-    catch { Add-Finding $Name 'Section error' 'GAP' "This check failed and is incomplete: $($_.Exception.Message)" "$($_.InvocationInfo.ScriptLineNumber)" }
+    catch { $script:Failed[$Name] = 1; Add-Finding $Name 'Section error' 'GAP' "This check failed and is incomplete: $($_.Exception.Message)" "$($_.InvocationInfo.ScriptLineNumber)" }
+}
+
+function Test-VendorType {
+    # True when a managed type string looks like a Microsoft framework type: namespace, assembly and (when given) public key token all agree.
+    param([string]$TypeName)
+    if (-not $TypeName) { return $true }
+    $parts = @($TypeName -split ',' | ForEach-Object { $_.Trim() })
+    if ($parts[0] -notmatch '^(System|Microsoft)\.') { return $false }
+    if ($parts.Count -gt 1 -and $parts[1] -notmatch '^(System|Microsoft|mscorlib)(\.|$)') { return $false }
+    if ($TypeName -match '(?i)PublicKeyToken=([0-9a-f]{16})' -and (@('b03f5f7f11d50a3a', '31bf3856ad364e35', 'b77a5c561934e089', '71e9bce111e9429c') -notcontains $Matches[1].ToLower())) { return $false }
+    return $true
 }
 
 function Get-Reg {
@@ -150,7 +162,7 @@ Invoke-Section 'INVENTORY' {
     $wid = [Security.Principal.WindowsIdentity]::GetCurrent()
     if (-not (New-Object Security.Principal.WindowsPrincipal($wid)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         Add-Finding 'INVENTORY' 'Not elevated' 'GAP' 'The sweep is not running as administrator. IIS config, the Security log, Defender exclusions and parts of web roots will be unreadable, and missing data can look like a clean result. Re-run elevated.'
-    }
+    } else { $script:Elevated = $true }
 
     $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $script:Build = [int](Get-Reg $cv 'CurrentBuildNumber')
@@ -220,6 +232,14 @@ Invoke-Section 'PATCH' {
     $hotfix = @()
     try { $hotfix = @(Get-HotFix -ErrorAction Stop) } catch { Add-Finding 'PATCH' 'Hotfix list' 'GAP' "Get-HotFix failed: $($_.Exception.Message)" }
     $ids = @($hotfix | ForEach-Object { $_.HotFixID })
+    # Windows Update history as a second source: Get-HotFix does not list every .NET Framework update
+    $histKbs = @()
+    try {
+        $us = New-Object -ComObject Microsoft.Update.Session; $se = $us.CreateUpdateSearcher(); $n = $se.GetTotalHistoryCount()
+        if ($n -gt 0) { foreach ($e in $se.QueryHistory(0, [Math]::Min($n, 400))) { if ($e.ResultCode -eq 2 -and $e.Operation -eq 1 -and "$($e.Title)" -match '(KB\d{6,8})') { $histKbs += $Matches[1] } } }
+    } catch { }
+    $histOnly = @($histKbs | Select-Object -Unique | Where-Object { $ids -notcontains $_ })
+    # History survives an uninstall, so it never counts as "installed" by itself.
 
     if (-not $entry) {
         Add-Finding 'PATCH' 'OS fix availability' 'HIGH' "Build $($script:Build) is not in the baseline: treat as out of support with no fix. Isolate and apply compensating controls (runbook track B)."
@@ -241,6 +261,7 @@ Invoke-Section 'PATCH' {
         } else {
             $have = @($dn | Where-Object { $ids -contains $_ })
             if ($have.Count) { Add-Finding 'PATCH' '.NET Framework update (CVE-2026-142748)' 'OK' "8 Dec .NET Framework update present: $($have -join ', ')" }
+            elseif (@($dn | Where-Object { $histOnly -contains $_ }).Count) { Add-Finding 'PATCH' '.NET Framework update (CVE-2026-142748)' 'WARN' "Windows Update history says the 8 Dec .NET Framework update installed ($((@($dn | Where-Object { $histOnly -contains $_ })) -join ', ')), but the installed-updates list does not show it. Either this update type is not listed there, or it was removed afterwards. Confirm under Installed Updates (or DISM /Online /Get-Packages) before counting this host as patched." ("Updates installed since 8 Dec: " + (Join-Sample $since8 20)) }
             else { Add-Finding 'PATCH' '.NET Framework update (CVE-2026-142748)' 'HIGH' "None of the expected .NET Framework updates are installed ($($dn -join ', ')). NemesIIS is NOT fixed by the Windows update alone." ("Updates installed since 8 Dec: " + (Join-Sample $since8 20)) }
         }
     }
@@ -258,7 +279,7 @@ Invoke-Section 'PATCH' {
 }
 
 # ---------------------------------------------------------------- applicationHost.config
-$script:Sites = @(); $script:Pools = @{}; $script:AppRoots = @(); $script:LogDirs = @(); $script:AppHostXml = $null
+$script:Sites = @(); $script:Pools = @{}; $script:AppRoots = @(); $script:LogDirs = @(); $script:AppHostXml = $null; $script:WebPorts = @()
 
 Invoke-Section 'CONFIG' {
     $ah = $ApplicationHostConfig
@@ -289,6 +310,7 @@ Invoke-Section 'CONFIG' {
         $sname = Get-Attr $s 'name'
         $binds = @($s.SelectNodes('bindings/binding') | ForEach-Object { "$(Get-Attr $_ 'protocol')/$(Get-Attr $_ 'bindingInformation')" })
         $lf = $s.SelectSingleNode('logFile'); if (Get-Attr $lf 'directory') { $logDirs += (Get-Attr $lf 'directory') }
+        foreach ($b in $binds) { if ($b -match '^https?/[^:]*:(\d+):') { $script:WebPorts += $Matches[1] } }
         $pubBind = @($binds | Where-Object { $_ -match '^https?/' -and $_ -notmatch '/(127\.0\.0\.1|\[::1\]):' -and $_ -notmatch ':localhost$' })
         Add-Finding 'CONFIG' "Site: $sname" 'INFO' "Bindings: $($binds -join ', ')" $(if ($pubBind.Count) { 'listens beyond loopback: confirm whether it is reachable from the internet' } else { 'loopback only' })
         foreach ($a in @($s.SelectNodes('application'))) {
@@ -332,7 +354,59 @@ Invoke-Section 'CONFIG' {
             $odd += "$(Get-Attr $m 'name') -> $img [$sig]"
         }
     }
+    $winDir = if ($script:IsWin -and $env:windir) { [regex]::Escape($env:windir) } else { '(?:[a-z]:\\windows|%windir%|%systemroot%)' }
+    $std = "(?i)^`"?(?:$winDir\\(?:system32|syswow64)\\inetsrv\\|$winDir\\Microsoft\.NET\\Framework(?:64)?\\|[a-z]:\\Program Files(?: \(x86\))?\\(?:IIS|Microsoft)[^\\]*\\)"
+    $oddMan = @()
+    foreach ($m in @($xml.SelectNodes('//system.webServer/modules/add[@type]'))) { $t = Get-Attr $m 'type'; if ($t -and -not (Test-VendorType $t)) { $oddMan += "$(Get-Attr $m 'name') -> $t" } }
+    if ($oddMan.Count) { Add-Finding 'IOC' 'Managed modules outside Microsoft namespaces (server level)' 'WARN' 'Managed modules registered server-wide see every request and survive patching. Confirm each one is a product you installed.' (Join-Sample ($oddMan | Select-Object -Unique) 30) }
+    $oddIsapi = @()
+    foreach ($m in @($xml.SelectNodes('//system.webServer/isapiFilters/filter[@path]'))) { $pth = Expand-Env (Get-Attr $m 'path'); if ($pth -notmatch $std) { $oddIsapi += "filter $(Get-Attr $m 'name') -> $pth" } }
+    foreach ($m in @($xml.SelectNodes('//system.webServer/security/isapiCgiRestriction/add[@path]'))) { $pth = Expand-Env (Get-Attr $m 'path'); if ((Get-Attr $m 'allowed') -match '^(?i)true$' -and $pth -notmatch $std) { $oddIsapi += "allowed extension -> $pth" } }
+    if ($oddIsapi.Count) { Add-Finding 'IOC' 'ISAPI filters and extensions outside standard paths' 'WARN' 'ISAPI filters run inside the worker on every request. Confirm each one (older products such as URL rewriters and SSO agents are common and fine).' (Join-Sample ($oddIsapi | Select-Object -Unique) 30) }
     if ($odd.Count) { Add-Finding 'IOC' 'IIS native modules outside standard paths' 'WARN' 'Native modules load into every worker process and survive patching. Confirm each one is yours (monitoring agents and WAF modules are common and fine).' (Join-Sample $odd 30) }
+}
+
+# ---------------------------------------------------------------- inbound firewall exposure of web ports
+Invoke-Section 'MITIGATION' {
+    if (-not $script:IsWin -or -not $script:IisPresent) { return }
+    if (-not (Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue)) { Add-Finding 'MITIGATION' 'Windows Firewall: web ports' 'GAP' 'NetSecurity cmdlets not available on this host; inbound exposure of the web ports was not checked.'; return }
+    $ports = @($script:WebPorts | Select-Object -Unique); if ($ports.Count -eq 0) { $ports = @('80', '443') }
+    # ActiveStore = local rules plus Group Policy: what is actually enforced. The default store misses GPO rules.
+    $fwArgs = @{ PolicyStore = 'ActiveStore'; ErrorAction = 'Stop' }
+    $off = @(); $rules = @{}; $filters = @()
+    try {
+        $off = @(Get-NetFirewallProfile @fwArgs | Where-Object { "$($_.Enabled)" -ne 'True' } | ForEach-Object { "$($_.Name)" })
+        foreach ($r in @(Get-NetFirewallRule @fwArgs | Where-Object { "$($_.Direction)" -eq 'Inbound' -and "$($_.Enabled)" -eq 'True' -and "$($_.Action)" -eq 'Allow' })) { $rules["$($r.InstanceID)"] = $r }
+        $filters = @(Get-NetFirewallPortFilter @fwArgs)
+    } catch { Add-Finding 'MITIGATION' 'Windows Firewall: web ports' 'GAP' "Could not read the active firewall policy, so inbound exposure of the web ports was not checked: $($_.Exception.Message)"; return }
+    if ($off.Count) { Add-Finding 'MITIGATION' 'Windows Firewall profiles' 'WARN' 'Windows Firewall is off for these profiles, so the host relies entirely on network devices to limit who can reach it.' ($off -join ', ') }
+    $anySrc = @(); $limited = @()
+    foreach ($flt in $filters) {
+        $id = "$($flt.InstanceID)"; if (-not $rules.ContainsKey($id)) { continue }
+        if ("$($flt.Protocol)" -notmatch '^(TCP|6|Any)$') { continue }
+        $hit = @(); $anyPort = $false
+        foreach ($v in @($flt.LocalPort | ForEach-Object { "$_" })) {
+            if ($v -eq 'Any') { $anyPort = $true; continue }
+            foreach ($wp in $ports) {
+                if ($v -eq $wp) { $hit += $wp }
+                elseif ($wp -match '^\d+$' -and $v -match '^(\d+)-(\d+)$' -and [int]$wp -ge [int]$Matches[1] -and [int]$wp -le [int]$Matches[2]) { $hit += $wp }
+            }
+        }
+        if ($hit.Count -eq 0 -and -not $anyPort) { continue }
+        $rule = $rules[$id]
+        if ($hit.Count -eq 0) {
+            # an all-ports rule matters here only when it is not tied to some other program (http.sys listens as System)
+            $prog = 'Any'; try { $prog = "$(($rule | Get-NetFirewallApplicationFilter -ErrorAction Stop).Program)" } catch { }
+            if ($prog -and $prog -ne 'Any' -and $prog -ne 'System') { continue }
+        }
+        $ra = @('Any'); try { $ra = @(($rule | Get-NetFirewallAddressFilter -ErrorAction Stop).RemoteAddress | ForEach-Object { "$_" }) } catch { }
+        $txt = "$($rule.DisplayName) [$(if ($hit.Count) { 'port ' + (($hit | Select-Object -Unique) -join ',') } else { 'all ports' })] from $($ra -join ',')"
+        if ($ra -contains 'Any') { $anySrc += $txt } else { $limited += $txt }
+    }
+    if ($anySrc.Count) { Add-Finding 'MITIGATION' 'Windows Firewall: web ports' 'WARN' "The host firewall lets any source address reach web port(s) $($ports -join ', '). Fine when a perimeter device is the only path in. On a host that cannot be patched, allow only the load balancer / reverse proxy addresses here as well: it is the one control that covers all three CVEs, and it needs no restart." (Join-Sample $anySrc 8) }
+    elseif ($limited.Count -and $off.Count -eq 0) { Add-Finding 'MITIGATION' 'Windows Firewall: web ports' 'OK' 'Inbound web ports are limited to named source addresses on the host firewall.' (Join-Sample $limited 8) }
+    elseif ($limited.Count) { Add-Finding 'MITIGATION' 'Windows Firewall: web ports' 'INFO' 'Rules limit the web ports to named source addresses, but a firewall profile is off, so they may not be enforced.' (Join-Sample $limited 8) }
+    else { Add-Finding 'MITIGATION' 'Windows Firewall: web ports' 'INFO' "No enabled inbound allow rule covers web port(s) $($ports -join ', ') (a disabled profile, or no access at all)." }
 }
 
 # ---------------------------------------------------------------- MITIGATION (machine-wide)
@@ -380,6 +454,14 @@ function Test-WebConfig {
                 Add-Finding 'CONFIG' 'Cookieless URLs in use' 'WARN' "<$n cookieless=`"$c`"> : this application may put session or auth tokens in the URL as /(S(...))/. Tokens leak into logs and referrers, and a filter rule blocking cookieless markers would break it. Move to UseCookies." "$Label | $Path"
             }
         }
+    }
+    $changed = $false; try { $changed = ((Get-Item -LiteralPath $Path).LastWriteTime -ge $script:Since) } catch { }
+    if ($changed) {
+        $reg = @()
+        foreach ($node in @($x.SelectNodes("//*[local-name()='modules' or local-name()='httpModules' or local-name()='handlers' or local-name()='httpHandlers']/*[local-name()='add'][@type]"))) {
+            $t = Get-Attr $node 'type'; if ($t -and -not (Test-VendorType $t)) { $reg += "$($node.ParentNode.LocalName): $t" }
+        }
+        if ($reg.Count) { Add-Finding 'IOC' 'Modules or handlers registered in a recently changed web.config' 'WARN' 'This web.config changed inside the look-back window and registers non-Microsoft modules or handlers. Normal after a deployment; otherwise a persistence technique. The app owner confirms.' ("$Label | $Path | " + (Join-Sample ($reg | Select-Object -Unique) 10)) }
     }
     $mk = $x.SelectSingleNode("//*[local-name()='system.web']/*[local-name()='machineKey']")
     if ($mk) {
@@ -463,7 +545,8 @@ Invoke-Section 'CONFIG' {
                 }
             }
             if ($isScript -and $isRecent -and -not $sev) { $reasons += 'script or config file created or changed inside the look-back window'; $sev = 'INFO'; $recent++ }
-            if ($ext -in @('.exe', '.dll', '.ps1', '.bat', '.cmd', '.vbs') -and $f.CreationTime -ge $script:Since -and $f.DirectoryName -notmatch '(?i)\\bin(\\|$)' -and -not $sev) { $reasons += 'executable or script dropped outside \bin inside the window'; $sev = 'WARN' }
+            if ($ext -in @('.exe', '.dll', '.ps1', '.bat', '.cmd', '.vbs') -and $f.CreationTime -ge $script:Since -and $f.DirectoryName -notmatch '(?i)[\\/]bin([\\/]|$)' -and -not $sev) { $reasons += 'executable or script dropped outside \bin inside the window'; $sev = 'WARN' }
+            if ($ext -eq '.dll' -and $f.CreationTime -ge $script:Since -and $f.DirectoryName -match '(?i)[\\/]bin([\\/]|$)' -and -not $sev) { $reasons += 'assembly added to \bin inside the window (confirm it was a deployment)'; $sev = 'INFO'; $recent++ }
             if ($sev) {
                 [void]$script:FileHits.Add((New-Object psobject -Property ([ordered]@{
                     Host = $script:HostName; Severity = $sev; Reason = ($reasons -join ' + '); Path = $f.FullName; Size = $f.Length
@@ -512,7 +595,7 @@ $script:RxLog = @{
     Cookieless  = New-Object regex('\((?:S|A|F|X)\(|%28[SAFX]%28', 'IgnoreCase')
     XMarker     = New-Object regex('\(X\(|%28X%28', 'IgnoreCase')
     TripleDot   = New-Object regex('(?:/|\\|%2f|%5c)\.{3,}(?:/|\\|%2f|%5c|\?|$)', 'IgnoreCase')
-    DotDot      = New-Object regex('/\.\.\?|%2e%2e|/\.\./', 'IgnoreCase')
+    DotDot      = New-Object regex('/\.\.\?|%2e%2e|/\.\./|\.\.(?:%2f|%5c)|(?:%2f|%5c)\.\.', 'IgnoreCase')
     WinSxS      = New-Object regex('winsxs', 'IgnoreCase')
     UniQuote    = New-Object regex('%E2%80%(?:9C|9D|98|99|A8|A9)|[\u201C\u201D\u2018\u2019\u2028\u2029]', 'IgnoreCase')
     VbInject    = New-Object regex('externalsource|Shared(?:\+|%20|\s)Sub(?:\+|%20|\s)New|/:(?:%22|"),1\)', 'IgnoreCase')
@@ -642,7 +725,33 @@ Invoke-Section 'IOC' {
     foreach ($d in @("$env:ProgramData", "$env:windir\Temp", "$env:PUBLIC")) { foreach ($n in @('srv.exe', 'GodPotato*.exe', 'PrintSpoofer*.exe')) { $drops += @(Get-ChildItem -Path $d -Filter $n -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) } }
     if ($drops.Count) { Add-Finding 'IOC' 'Attacker tooling by file name' 'HIGH' 'File names match tools reported in these intrusions. Name-only match: hash and inspect.' ($drops -join '; ') }
 
-    $newTasks = @(Get-ChildItem "$env:windir\System32\Tasks" -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer -and $_.CreationTime -ge $script:Since } | ForEach-Object { "$($_.FullName.Substring(("$env:windir\System32\Tasks").Length)) ($($_.CreationTime.ToString('yyyy-MM-dd')))" })
+    $taskFiles = @(Get-ChildItem "$env:windir\System32\Tasks" -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer -and ($_.CreationTime -ge $script:Since -or $_.LastWriteTime -ge $script:Since) })
+    $badTasks = @()
+    foreach ($tf in $taskFiles) {
+        try {
+            $tx = [xml](Read-TextShared $tf.FullName)
+            foreach ($ex in @($tx.SelectNodes("//*[local-name()='Exec']"))) {
+                $c = $ex.SelectSingleNode("*[local-name()='Command']"); $a = $ex.SelectSingleNode("*[local-name()='Arguments']")
+                $line = ("$(if ($c) { $c.InnerText }) $(if ($a) { $a.InnerText })").Trim()
+                if ($line -match '(?i)msbuild|powershell[^|]*\s-(e|ec|en\w*)\s|\\ProgramData\\|\\Windows\\Temp\\|\\Users\\Public\\|\\AppData\\|mshta|rundll32|regsvr32|certutil|bitsadmin|\bcmd(\.exe)?\s+/c') { $badTasks += "$($tf.Name): $(if ($line.Length -gt 180) { $line.Substring(0,180) } else { $line })" }
+            }
+        } catch { }
+    }
+    if ($badTasks.Count) { Add-Finding 'IOC' 'Scheduled tasks with suspicious actions' 'HIGH' 'Tasks created or changed in the window that run build tools, encoded PowerShell, script hosts, or programs from user-writable folders. Reported persistence in these intrusions ran MSBuild from a task as SYSTEM.' (Join-Sample $badTasks 10) }
+
+    $wmi = @()
+    foreach ($cls in 'CommandLineEventConsumer', 'ActiveScriptEventConsumer') {
+        $inst = @()
+        try { $inst = @(Get-CimInstance -Namespace 'root\subscription' -ClassName $cls -ErrorAction Stop) } catch { try { $inst = @(Get-WmiObject -Namespace 'root\subscription' -Class $cls -ErrorAction Stop) } catch { } }
+        foreach ($w in $inst) {
+            $body = if ($cls -eq 'CommandLineEventConsumer') { "$($w.CommandLineTemplate)" } else { "$($w.ScriptText)" }
+            $body = $body -replace '\s+', ' '; if ($body.Length -gt 160) { $body = $body.Substring(0, 160) }
+            $wmi += "$cls '$($w.Name)': $body"
+        }
+    }
+    if ($wmi.Count) { Add-Finding 'IOC' 'WMI event subscriptions that run commands or scripts' 'WARN' 'Permanent WMI subscriptions run code on a trigger and survive reboots and patching. Some management agents create them; confirm each one.' (Join-Sample $wmi 10) }
+
+    $newTasks = @($taskFiles | ForEach-Object { "$($_.FullName.Substring(("$env:windir\System32\Tasks").Length)) ($($_.CreationTime.ToString('yyyy-MM-dd')))" })
     if ($newTasks.Count) { Add-Finding 'IOC' 'Scheduled tasks created in the window' 'INFO' 'Confirm each is expected (patching and AV create tasks too).' (Join-Sample $newTasks 25) }
 }
 
@@ -711,11 +820,22 @@ Invoke-Section 'IOC' {
                 if ($o.Name -eq 'Defender detections' -and (($txt -join ' ') -match '(?i)IISNemes|IISMemLeak')) { $sev = 'CRITICAL' }
                 Add-Finding 'IOC' $o.Name $sev "$($evs.Count) event(s). $($o.Why)" (Join-Sample $txt 6)
             }
-        } catch { if ("$($_.FullyQualifiedErrorId)" -notlike 'NoMatchingEventsFound*' -and $_.Exception.Message -notmatch '(?i)No events were found') { Add-Finding 'IOC' $o.Name 'GAP' "Could not query $($o.Log): $($_.Exception.Message)" } }
+        } catch { if ("$($_.FullyQualifiedErrorId)" -notlike 'NoMatchingEventsFound*' -and $_.Exception.Message -notmatch '(?i)No events were found') { $script:EventGap = $true; Add-Finding 'IOC' $o.Name 'GAP' "Could not query $($o.Log): $($_.Exception.Message)" } }
     }
 }
 
 # ---------------------------------------------------------------- output
+# coverage row: the tracker only auto-closes an item when the part of the sweep that found it ran again
+# A part counts as "ran" only when it ran completely: a gap in it must never let the tracker close something.
+$gapChecks = @($script:Findings | Where-Object { $_.Severity -eq 'GAP' } | ForEach-Object { "$($_.Check)" })
+$allRan = ($script:Failed.Count -eq 0)
+$covHost = ($script:IsWin -and $script:Elevated -and ($null -ne $script:Baseline) -and $allRan -and -not @($gapChecks | Where-Object { $_ -match '^(Baseline|Hotfix list|Defender exclusions|Windows Firewall)' }).Count)
+$covConfig = (($null -ne $script:AppHostXml) -and (-not $SkipFiles) -and $allRan -and -not @($gapChecks | Where-Object { $_ -match '^(applicationHost\.config|web\.config unreadable|Web root missing)' }).Count)
+$covFiles = ((-not $SkipFiles) -and $allRan -and -not @($gapChecks | Where-Object { $_ -match '^(Web root missing|Web roots not fully scanned)' }).Count)
+$covLogs = ((-not $SkipLogs) -and $allRan -and -not @($gapChecks | Where-Object { $_ -match '^(Log directory missing|Web logs|Log file unreadable)' }).Count)
+$covEvents = ($script:IsWin -and $script:Elevated -and (-not $SkipEvents) -and (-not $script:EventGap) -and $allRan)
+$cov = "host=$([int]$covHost);config=$([int]$covConfig);files=$([int]$covFiles);logs=$([int]$covLogs);events=$([int]$covEvents)"
+Add-Finding 'INVENTORY' 'Sweep coverage' 'INFO' "Parts of the sweep that ran (1) or were skipped (0). Window: $DaysBack days." $cov
 $max = 0
 foreach ($f in $script:Findings) { $r = $script:SevRank[$f.Severity]; if ($r -gt $max) { $max = $r } }
 $exit = if ($max -ge 2) { 2 } elseif ($max -eq 1) { 1 } else { 0 }

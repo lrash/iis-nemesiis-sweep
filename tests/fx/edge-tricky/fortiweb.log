@@ -1,0 +1,1 @@
+date=2026-12-09 time=05:10:00 devname=fw1 type=attack action=Alert_Deny src=203.0.113.93 http_host=fw.example.test http_url="/a/.../winsxs/b.aspx" status=403

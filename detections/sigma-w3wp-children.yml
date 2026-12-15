@@ -1,0 +1,46 @@
+title: IIS Worker Process Spawning Shell, Discovery Tool or VB Compiler
+id: 6d2f3a1e-7c44-4b0e-9a55-2f1c0e8b7a10
+status: experimental
+description: >
+  w3wp.exe starting a shell, a discovery command or vbc.exe. Reported behaviour after
+  exploitation of CVE-2026-142748 (NemesIIS). Untested starting point; tune before alerting.
+author: iis-nemesiis-sweep
+date: 2026-12-15
+tags:
+  - attack.initial_access
+  - attack.t1190
+  - attack.persistence
+  - attack.t1505.003
+logsource:
+  category: process_creation
+  product: windows
+detection:
+  parent:
+    ParentImage|endswith: '\w3wp.exe'
+  child_shell:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '\whoami.exe'
+      - '\nltest.exe'
+      - '\net.exe'
+      - '\net1.exe'
+      - '\rundll32.exe'
+      - '\regsvr32.exe'
+      - '\certutil.exe'
+      - '\bitsadmin.exe'
+      - '\mshta.exe'
+      - '\cscript.exe'
+      - '\wscript.exe'
+      - '\msbuild.exe'
+      - '\systeminfo.exe'
+      - '\tasklist.exe'
+      - '\netstat.exe'
+  child_vbc:
+    Image|endswith: '\vbc.exe'
+  condition: parent and (child_shell or child_vbc)
+falsepositives:
+  - vbc.exe where a hosted application is written in VB.NET (exclude those servers or pools)
+  - Applications that legitimately shell out (rare; document and exclude by command line)
+level: high

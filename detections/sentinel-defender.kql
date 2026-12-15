@@ -1,0 +1,53 @@
+// UNTESTED starting points. See README.md in this folder.
+
+// ---------------------------------------------------------------------------
+// 1. Web worker spawning shells, discovery tools or the VB compiler
+//    Defender for Endpoint / Defender XDR advanced hunting (DeviceProcessEvents)
+// ---------------------------------------------------------------------------
+let suspicious = dynamic(["cmd.exe","powershell.exe","pwsh.exe","whoami.exe","nltest.exe","net.exe","net1.exe",
+    "rundll32.exe","regsvr32.exe","certutil.exe","bitsadmin.exe","mshta.exe","cscript.exe","wscript.exe","curl.exe",
+    "hostname.exe","ipconfig.exe","tasklist.exe","netstat.exe","route.exe","systeminfo.exe","quser.exe","schtasks.exe",
+    "reg.exe","wmic.exe","msbuild.exe","vbc.exe"]);
+DeviceProcessEvents
+| where Timestamp > ago(21d)
+| where InitiatingProcessFileName =~ "w3wp.exe"
+| where FileName in~ (suspicious)
+| extend Kind = iff(FileName =~ "vbc.exe", "VB compile (normal only for VB.NET apps)", "shell or discovery tool")
+| project Timestamp, DeviceName, Kind, FileName, ProcessCommandLine, AccountName,
+          InitiatingProcessCommandLine, InitiatingProcessAccountName
+| order by Timestamp desc
+
+// ---------------------------------------------------------------------------
+// 2. Same idea from Windows Security events (Sentinel SecurityEvent table)
+//    Needs "Audit Process Creation"; ParentProcessName exists on Server 2016+.
+// ---------------------------------------------------------------------------
+// SecurityEvent
+// | where TimeGenerated > ago(21d) and EventID == 4688
+// | where ParentProcessName endswith @"\inetsrv\w3wp.exe"
+// | extend Child = tolower(tostring(split(NewProcessName, @"\")[-1]))
+// | where Child in ("cmd.exe","powershell.exe","pwsh.exe","whoami.exe","nltest.exe","net.exe","net1.exe","rundll32.exe",
+//                   "regsvr32.exe","certutil.exe","bitsadmin.exe","mshta.exe","cscript.exe","wscript.exe","msbuild.exe","vbc.exe")
+// | project TimeGenerated, Computer, Child, CommandLine, SubjectUserName, ParentProcessName
+// | order by TimeGenerated desc
+
+// ---------------------------------------------------------------------------
+// 3. Exploit-shaped requests in IIS logs (Sentinel W3CIISLog table)
+// ---------------------------------------------------------------------------
+// W3CIISLog
+// | where TimeGenerated > ago(21d)
+// | extend Target = strcat(csUriStem, "?", csUriQuery)
+// | extend
+//     XMarker   = Target matches regex @"(?i)\(X\(|%28X%28",
+//     AnyMarker = Target matches regex @"(?i)\([SAFX]\(|%28[SAFX]%28",
+//     TripleDot = Target matches regex @"(?i)(/|\\|%2f|%5c)\.{3,}(/|\\|%2f|%5c|\?|$)",
+//     DotDot    = Target matches regex @"(?i)/\.\.\?|%2e%2e",
+//     WinSxS    = Target contains "winsxs",
+//     UniQuote  = Target matches regex @"(?i)%E2%80%(9C|9D|98|99|A8|A9)",
+//     VbInject  = Target matches regex @"(?i)externalsource|Shared(\+|%20)Sub(\+|%20)New",
+//     ReadBack  = Target matches regex @"(?i)/o_[a-z0-9]{6}\.txt"
+// | extend High = WinSxS or UniQuote or VbInject or ReadBack or (AnyMarker and (TripleDot or DotDot))
+// | where High or XMarker or TripleDot or DotDot
+// | summarize Requests = count(), HighConfidence = countif(High), Success2xx = countif(High and scStatus startswith "2"),
+//             First = min(TimeGenerated), Last = max(TimeGenerated), Samples = make_set(csUriStem, 5)
+//             by Computer, sSiteName, cIP
+// | order by Success2xx desc, HighConfidence desc
